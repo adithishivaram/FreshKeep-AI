@@ -287,9 +287,7 @@ with tabs[0]:
 
             db.commit()
             st.success("Added to today's nutrition tracker!")
-
-
-# NUTRITION TRACKER
+            # NUTRITION TRACKER
 with tabs[1]:
     st.subheader("Log a meal")
 
@@ -518,9 +516,7 @@ with tabs[4]:
 
     else:
         st.info("Log meals to see your charts.")
-
-
-# MEAL IDEAS
+        # MEAL IDEAS
 with tabs[5]:
     st.subheader("Meal ideas from your inventory")
 
@@ -546,25 +542,7 @@ with tabs[5]:
             if key:
                 try:
                     with st.spinner("Generating meal suggestions..."):
-try:
-    key = get_key()
-
-    if not key:
-        st.error("Gemini API key is missing.")
-    else:
-        with st.spinner("FreshKeep AI is thinking..."):
-            client = genai.Client(api_key=key)
-
-            response = client.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=user_message
-            )
-
-            st.write(response.text)
-
-except Exception as e:
-    st.error(f"Chat error: {e}")
-
+                        client = genai.Client(api_key=key)
                         answer = client.models.generate_content(
                             model="gemini-3.5-flash-lite",
                             contents=prompt
@@ -578,10 +556,8 @@ except Exception as e:
 
                 except Exception as e:
                     st.error(f"Could not generate suggestions: {e}")
-
             else:
                 st.info("Add Gemini API key to enable AI meal suggestions.")
-
         else:
             st.info("Add food items to inventory first.")
 
