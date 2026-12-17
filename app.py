@@ -576,30 +576,38 @@ with tabs[6]:
     )
 
     if st.button("Ask FreshKeep"):
-        if question and get_key():
-            try:
-                prompt = """You are FreshKeep AI, a helpful assistant for Indian cuisine, everyday nutrition,
-food storage, expiry awareness and food waste reduction. Give concise, practical answers.
+        key = get_key()
+
+        if not question.strip():
+            st.warning("Please type a question.")
+
+        elif not key:
+            st.error("Gemini API key is not configured.")
+
+        else:
+            prompt = """You are FreshKeep AI, a helpful assistant for Indian cuisine,
+everyday nutrition, food storage, expiry awareness and food waste reduction.
+Give concise, practical answers.
 Nutrition estimates are approximate; don't diagnose or replace professional medical advice.
 User question: """ + question
 
-                response = genai.Client(
-                    api_key=get_key()
-                ).models.generate_content(
-                    model="gemini-3.5-flash-lite",
-                    contents=prompt
-                )
+            try:
+                with st.spinner("FreshKeep AI is thinking..."):
+                    client = genai.Client(api_key=key)
 
-                st.markdown(response.text)
+                    response = client.models.generate_content(
+                        model="gemini-3.5-flash-lite",
+                        contents=prompt
+                    )
+
+                    st.markdown(response.text or "Gemini returned an empty response.")
 
             except Exception as e:
                 st.error(f"Chat error: {e}")
 
-        elif not get_key():
-            st.error("Gemini API key is not configured.")
-
-        else:
-            st.warning("Please type a question.")
+            finally:
+                if "client" in locals():
+                    client.close()
 
 
 # GOALS
