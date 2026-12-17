@@ -538,19 +538,26 @@ with tabs[5]:
                 "Suggest 5 practical Indian meal ideas using some of these "
                 "ingredients: "
                 + ", ".join(items)
-                + ". Include brief preparation idea and avoid claiming exact nutrition."
+                + ". Include brief preparation ideas and avoid claiming exact nutrition."
             )
 
-            if get_key():
-                try:
-                    answer = genai.Client(
-                        api_key=get_key()
-                    ).models.generate_content(
-                        model="gemini-3.5-flash-lite",
-                        contents=prompt
-                    )
+            key = get_key()
 
-                    st.markdown(answer.text)
+            if key:
+                try:
+                    with st.spinner("Generating meal suggestions..."):
+                        client = genai.Client(api_key=key)
+
+                        answer = client.models.generate_content(
+                            model="gemini-3.5-flash-lite",
+                            contents=prompt
+                        )
+
+                    if answer.text:
+                        st.markdown("### 🍲 Suggested Indian Meals")
+                        st.markdown(answer.text)
+                    else:
+                        st.warning("Gemini returned an empty response.")
 
                 except Exception as e:
                     st.error(f"Could not generate suggestions: {e}")
