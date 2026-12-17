@@ -159,7 +159,19 @@ with tabs[1]:
     if not meals.empty:
         st.dataframe(meals.drop(columns=["id"]), use_container_width=True)
         st.write("**Today's totals**")
-        metrics = meals[["calories","protein","carbs","fat"]].sum()
+        # Ensure nutrition columns exist
+nutrition_cols = ["calories", "protein", "carbs", "fat"]
+
+for col in nutrition_cols:
+    if col not in meals.columns:
+        meals[col] = 0
+
+# Convert values to numeric
+for col in nutrition_cols:
+    meals[col] = pd.to_numeric(meals[col], errors="coerce").fillna(0)
+
+# Calculate nutrition metrics
+metrics = meals[nutrition_cols].sum()
         c1,c2,c3,c4 = st.columns(4)
         c1.metric("Calories",f"{metrics.calories:.0f} kcal"); c2.metric("Protein",f"{metrics.protein:.1f} g")
         c3.metric("Carbs",f"{metrics.carbs:.1f} g"); c4.metric("Fat",f"{metrics.fat:.1f} g")
