@@ -861,16 +861,10 @@ Conversation:
 with tabs[7]:
     st.subheader("Nutrition Goals")
 
-    current_goal = db.execute(
-        """
-        SELECT id, calories, protein
-        FROM goals
-        WHERE user_id=?
-        ORDER BY id DESC
-        LIMIT 1
-        """,
-        (USER_ID,)
-    ).fetchone()
+   goals = db.execute(
+    "SELECT calories, protein FROM goals WHERE user_id=? LIMIT 1",
+    (USER_ID,)
+).fetchone()
 
     if current_goal:
         goal_id = current_goal[0]
