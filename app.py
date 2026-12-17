@@ -513,18 +513,19 @@ with tabs[2]:
             db.commit()
             st.success("Record saved.")
 
-    h = pd.read_sql_query(
-        """
-        SELECT id, day, weight, water, activity, notes
-        FROM health
-        WHERE user_id=?
-        ORDER BY day DESC, id DESC
-        LIMIT 30
-        """,
-        db,
-        params=(USER_ID,)
-    )
+h = pd.read_sql_query(
+    """
+    SELECT day, weight, water, activity, notes
+    FROM health
+    WHERE user_id=?
+    ORDER BY day DESC
+    LIMIT 30
+    """,
+    db,
+    params=(USER_ID,)
+)
 
+st.dataframe(h, use_container_width=True)
     if not h.empty:
         st.dataframe(h.drop(columns=["id"]), use_container_width=True)
 
