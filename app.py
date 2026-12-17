@@ -1,10 +1,9 @@
 import streamlit as st
 import sqlite3
 import pandas as pd
-import secrets
 from datetime import date, datetime, timedelta
 from PIL import Image
-import io, json, os, hashlib, hmac
+import io, json, os, hashlib, hmac, secrets
 from google import genai
 from google.genai import types
 
@@ -729,23 +728,9 @@ User question: """ + question
 with tabs[7]:
     st.subheader("Personal nutrition goals")
 
-# Ensure goals table has user_id column
-    goal_columns = [
-         row[1] for row in db.execute("PRAGMA table_info(goals)").fetchall()
-    ]
-
-    if "user_id" not in goal_columns:
-        db.execute("ALTER TABLE goals ADD COLUMN user_id INTEGER")
-        db.commit()
-
-# Fetch goals for the logged-in user
     goals = db.execute(
-        "SELECT calories, protein FROM goals WHERE user_id=? ORDER BY id DESC LIMIT 1",
-        (USER_ID,)
-    ).fetchone()
-
-    if goals is None:
-            goals = (2000, 60)
+        "SELECT calories, protein FROM goals WHERE user_id=? LIMIT 1"
+    , (USER_ID,)).fetchone()
 
     if goals is None:
         db.execute(
