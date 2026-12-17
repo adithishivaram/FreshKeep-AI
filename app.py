@@ -56,11 +56,42 @@ def conn():
         c.execute("ALTER TABLE meals ADD COLUMN user_id INTEGER")
 
     # HEALTH TABLE
+    c.execute("DROP TABLE IF EXISTS health")
+
     c.execute("""
-        CREATE TABLE IF NOT EXISTS health
-        (id INTEGER PRIMARY KEY, day TEXT, weight REAL, water REAL,
-         activity TEXT, notes TEXT)
+        CREATE TABLE health (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            day TEXT,
+            weight REAL,
+            water REAL,
+            activity TEXT,
+            notes TEXT,
+            user_id INTEGER
+        )
     """)
+
+    health_columns = [
+        row[1] for row in c.execute("PRAGMA table_info(health)").fetchall()
+    ]
+
+    required_health_columns = {
+        "day": "TEXT",
+        "weight": "REAL DEFAULT 0",
+        "water": "REAL DEFAULT 0",
+        "activity": "TEXT DEFAULT ''",
+        "notes": "TEXT DEFAULT ''",
+    }
+
+    for column, data_type in required_health_columns.items():
+        if column not in health_columns:
+            c.execute(f"ALTER TABLE health ADD COLUMN {column} {data_type}")
+
+    health_columns = [
+        row[1] for row in c.execute("PRAGMA table_info(health)").fetchall()
+    ]
+
+    if "user_id" not in health_columns:
+        c.execute("ALTER TABLE health ADD COLUMN user_id INTEGER")
 
     health_columns = [
         row[1] for row in c.execute("PRAGMA table_info(health)").fetchall()
