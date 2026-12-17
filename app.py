@@ -602,12 +602,13 @@ User question: """ + question
             except Exception as e:
                 st.error(f"Chat error: {e}")
 
-        elif not get_key():
-            st.error("Gemini API key is not configured.")
-
-        else:
+# GOALS
+with tabs[7]:
+    st.subheader("Personal nutrition goals")
 
 goals = db.execute(
+    "SELECT calories, protein FROM goals LIMIT 1"
+).fetchone()
     "SELECT calories, protein FROM goals LIMIT 1"
 ).fetchone()
 
