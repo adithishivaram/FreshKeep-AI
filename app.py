@@ -220,9 +220,7 @@ if st.sidebar.button("Logout"):
     st.session_state.pop("user_id", None)
     st.session_state.pop("username", None)
     st.rerun()
-
-
-def get_key():
+    def get_key():
     try:
         return st.secrets["GEMINI_API_KEY"]
     except Exception:
@@ -396,7 +394,9 @@ with tabs[0]:
 
             db.commit()
             st.success("Added to today's nutrition tracker!")
-            # NUTRITION TRACKER
+
+
+# NUTRITION TRACKER
 with tabs[1]:
     st.subheader("Log a meal")
 
@@ -477,31 +477,29 @@ with tabs[1]:
 
     else:
         st.info("No meals logged today yet.")
-
-
-# HEALTH RECORDS
+        # HEALTH RECORDS
 with tabs[2]:
-    st.subheader("Daily health records")
+    st.subheader("Daily Health Records")
 
     with st.form("health_form"):
+        health_day = st.date_input("Date", value=date.today())
         weight = st.number_input("Weight (kg)", min_value=0.0, value=60.0)
         water = st.number_input("Water intake (litres)", min_value=0.0, value=2.0)
-
         activity = st.selectbox(
             "Activity",
-            ["Sedentary", "Light", "Moderate", "Active", "Very active"]
+            ["Sedentary", "Light", "Moderate", "Active", "Very Active"]
         )
-
         notes = st.text_area("Notes")
 
         if st.form_submit_button("Save health record"):
             db.execute(
                 """
-                INSERT INTO health(day, weight, water, activity, notes, user_id)
+                INSERT INTO health
+                (day, weight, water, activity, notes, user_id)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    date.today().isoformat(),
+                    health_day.isoformat(),
                     weight,
                     water,
                     activity,
@@ -509,343 +507,473 @@ with tabs[2]:
                     USER_ID
                 )
             )
-
             db.commit()
-            st.success("Record saved.")
+            st.success("Health record saved.")
 
-h = pd.read_sql_query(
-    """
-    SELECT day, weight, water, activity, notes
-    FROM health
-    WHERE user_id=?
-    ORDER BY day DESC
-    LIMIT 30
-    """,
-    db,
-    params=(USER_ID,)
-)
+    h = pd.read_sql_query(
+        """
+        SELECT rowid AS record_id, day, weight, water, activity, notes
+        FROM health
+        WHERE user_id=?
+        ORDER BY day DESC, rowid DESC
+        LIMIT 30
+        """,
+        db,
+        params=(USER_ID,)
+    )
 
-st.dataframe(h, use_container_width=True)
     if not h.empty:
-        st.dataframe(h.drop(columns=["id"]), use_container_width=True)
-
-        health_record_ids = h["id"].tolist()
-        health_labels = {
-            int(row["id"]): (
-                f"{row['day']} | Weight: {row['weight']} kg | "
-                f"Water: {row['water']} L | Activity: {row['activity']}"
-            )
-            for _, row in h.iterrows()
-        }
-
-        record_to_delete = st.selectbox(
-            "Choose a health record to delete",
-            health_record_ids,
-            format_func=lambda record_id: health_labels[int(record_id)],
-            key="health_record_to_delete"
+        st.subheader("Recent health records")
+        st.dataframe(
+            h.drop(columns=["record_id"]),
+            use_container_width=True
         )
 
-        if st.button("🗑️ Delete selected health record", key="delete_health_record"):
+        selected_record = st.selectbox(
+            "Select record to delete",
+            h["record_id"].tolist(),
+            format_func=lambda x: (
+                f"Record {x} — "
+                f"{h.loc[h['record_id'] == x, 'day'].iloc[0]}"
+            )
+        )
+
+        if st.button("Delete selected health record"):
             db.execute(
-                "DELETE FROM health WHERE id=? AND user_id=?",
-                (int(record_to_delete), USER_ID)
+                "DELETE FROM health WHERE rowid=? AND user_id=?",
+                (selected_record, USER_ID)
             )
             db.commit()
-            st.success("Selected health record deleted.")
+            st.success("Health record deleted.")
             st.rerun()
 
-        st.warning(
-            "If these records were mistakenly assigned to your account from the old app, "
-            "you can clear all health records associated with your account. This cannot be undone."
-        )
-        confirm_clear_health = st.checkbox(
-            "I understand: permanently delete all health records for my account",
-            key="confirm_clear_health"
-        )
-        if st.button(
-            "🧹 Clear all my health records",
-            disabled=not confirm_clear_health,
-            key="clear_my_health_records"
-        ):
-            db.execute("DELETE FROM health WHERE user_id=?", (USER_ID,))
+        if st.button("Clear all my health records"):
+            db.execute(
+                "DELETE FROM health WHERE user_id=?",
+                (USER_ID,)
+            )
             db.commit()
-            st.success("All health records for your account were deleted.")
+            st.success("Your health records cleared.")
             st.rerun()
     else:
-        st.info("No health records for your account yet.")
-
+        st.info("No health records saved yet.")
 
 
 # FOOD INVENTORY
 with tabs[3]:
-    st.subheader("Food inventory & expiry alerts")
+    st.subheader("Food Inventory")
 
     with st.form("inventory_form"):
-        item = st.text_input("Food item", placeholder="e.g. Milk, tomatoes, rice")
-        quantity = st.text_input("Quantity", "1 pack")
-
+        inventory_food = st.text_input(
+            "Food item",
+            placeholder="e.g. Milk"
+        )
+        quantity = st.text_input(
+            "Quantity",
+            placeholder="e.g. 1 litre"
+        )
         expiry = st.date_input(
             "Expiry date",
             value=date.today() + timedelta(days=3)
         )
 
-        if st.form_submit_button("Add inventory item"):
-            if item.strip():
+        if st.form_submit_button("Add food item"):
+            if inventory_food.strip():
                 db.execute(
-                    "INSERT INTO inventory(food, quantity, expiry, user_id) VALUES (?, ?, ?, ?)",
-                    (item, quantity, expiry.isoformat(), USER_ID)
+                    """
+                    INSERT INTO inventory
+                    (food, quantity, expiry, user_id)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        inventory_food.strip(),
+                        quantity.strip(),
+                        expiry.isoformat(),
+                        USER_ID
+                    )
                 )
-
                 db.commit()
-                st.success("Inventory item added.")
+                st.success("Food item added.")
+                st.rerun()
 
-    inv = pd.read_sql_query(
-        "SELECT * FROM inventory WHERE user_id=? ORDER BY expiry",
+    inventory = pd.read_sql_query(
+        """
+        SELECT id, food, quantity, expiry
+        FROM inventory
+        WHERE user_id=?
+        ORDER BY expiry ASC
+        """,
         db,
         params=(USER_ID,)
     )
 
-    if not inv.empty:
-        for _, row in inv.iterrows():
-            days = (
-                date.fromisoformat(row["expiry"]) - date.today()
-            ).days
+    if not inventory.empty:
+        today_str = date.today().isoformat()
 
-            status = (
-                "⛔ Expired"
-                if days < 0
-                else "🔴 Expires today"
-                if days == 0
-                else "🟠 Expires soon"
-                if days <= 3
-                else "🟢 Fresh"
-            )
-
-            st.write(
-                f"**{row['food']}** — {row['quantity']} "
-                f"• expiry {row['expiry']} • {status}"
-            )
-
-        st.dataframe(inv.drop(columns=["id"]), use_container_width=True)
-
-        item_to_delete = st.selectbox(
-            "Remove item",
-            inv["id"].tolist(),
-            format_func=lambda x: inv.loc[
-                inv.id == x, "food"
-            ].iloc[0]
+        st.dataframe(
+            inventory.drop(columns=["id"]),
+            use_container_width=True
         )
 
-        if st.button("Remove selected inventory item"):
+        st.subheader("Expiry alerts")
+
+        for _, item in inventory.iterrows():
+            try:
+                expiry_date = date.fromisoformat(str(item["expiry"]))
+                days_left = (expiry_date - date.today()).days
+
+                if days_left < 0:
+                    st.error(
+                        f"Expired: {item['food']} "
+                        f"({abs(days_left)} days ago)"
+                    )
+                elif days_left == 0:
+                    st.warning(f"Expires today: {item['food']}")
+                elif days_left <= 3:
+                    st.warning(
+                        f"{item['food']} expires in {days_left} day(s)"
+                    )
+                else:
+                    st.success(
+                        f"{item['food']} — {days_left} days remaining"
+                    )
+            except Exception:
+                st.warning(f"Expiry date invalid for {item['food']}")
+
+        item_to_delete = st.selectbox(
+            "Select inventory item to delete",
+            inventory["id"].tolist(),
+            format_func=lambda x: (
+                f"{inventory.loc[inventory['id'] == x, 'food'].iloc[0]} "
+                f"(ID: {x})"
+            )
+        )
+
+        if st.button("Delete selected inventory item"):
             db.execute(
                 "DELETE FROM inventory WHERE id=? AND user_id=?",
-                (int(item_to_delete), USER_ID)
+                (item_to_delete, USER_ID)
             )
-
             db.commit()
+            st.success("Inventory item deleted.")
             st.rerun()
 
+        if st.button("Clear my entire inventory"):
+            db.execute(
+                "DELETE FROM inventory WHERE user_id=?",
+                (USER_ID,)
+            )
+            db.commit()
+            st.success("Your inventory cleared.")
+            st.rerun()
     else:
-        st.info("Inventory is empty.")
-
-
-# WEEKLY ANALYTICS
+        st.info("Your food inventory is empty.")
+        # WEEKLY ANALYTICS
 with tabs[4]:
-    st.subheader("Weekly nutrition analytics")
+    st.subheader("Weekly Nutrition Analytics")
 
-    start = (date.today() - timedelta(days=6)).isoformat()
+    week_start = date.today() - timedelta(days=6)
+    week_end = date.today()
 
     weekly = pd.read_sql_query(
         """
         SELECT day,
-               SUM(calories) calories,
-               SUM(protein) protein
+               SUM(calories) AS calories,
+               SUM(protein) AS protein,
+               SUM(carbs) AS carbs,
+               SUM(fat) AS fat
         FROM meals
-        WHERE day >= ? AND user_id=?
+        WHERE user_id=? AND day BETWEEN ? AND ?
         GROUP BY day
         ORDER BY day
         """,
         db,
-        params=(start, USER_ID)
+        params=(USER_ID, week_start.isoformat(), week_end.isoformat())
     )
 
     if not weekly.empty:
+        weekly["day"] = pd.to_datetime(weekly["day"])
+
         st.line_chart(
-            weekly.set_index("day")[["calories", "protein"]]
+            weekly.set_index("day")[["calories"]],
+            y_label="Calories (kcal)"
+        )
+
+        st.line_chart(
+            weekly.set_index("day")[["protein"]],
+            y_label="Protein (g)"
+        )
+
+        st.line_chart(
+            weekly.set_index("day")[["carbs"]],
+            y_label="Carbohydrates (g)"
+        )
+
+        st.line_chart(
+            weekly.set_index("day")[["fat"]],
+            y_label="Fat (g)"
         )
 
         st.dataframe(weekly, use_container_width=True)
 
+        st.metric(
+            "Average daily calories",
+            f"{weekly['calories'].mean():.0f} kcal"
+        )
+
+        st.metric(
+            "Average daily protein",
+            f"{weekly['protein'].mean():.1f} g"
+        )
     else:
-        st.info("Log meals to see your charts.")
-        # MEAL IDEAS
+        st.info("Log meals to view your weekly analytics.")
+
+
+# MEAL IDEAS
 with tabs[5]:
-    st.subheader("Meal ideas from your inventory")
+    st.subheader("Indian Meal Ideas")
 
-    inventory_names = db.execute("SELECT food FROM inventory WHERE user_id=?", (USER_ID,)).fetchall()
-    items = [r[0] for r in inventory_names]
-
-    st.write(
-        "Available ingredients:",
-        ", ".join(items) if items else "No items added yet."
+    meal_type = st.selectbox(
+        "Choose meal type",
+        ["Breakfast", "Lunch", "Dinner", "Snack"]
     )
 
-    if st.button("Suggest Indian meal ideas"):
-        if items:
-            prompt = (
-                "Suggest 5 practical Indian meal ideas using some of these "
-                "ingredients: "
-                + ", ".join(items)
-                + ". Include brief preparation ideas and avoid claiming exact nutrition."
-            )
+    preference = st.selectbox(
+        "Food preference",
+        ["Vegetarian", "Non-vegetarian", "Vegan"]
+    )
 
-            key = get_key()
+    if st.button("Generate meal ideas"):
+        api_key = get_key()
 
-            if key:
-                try:
-                    with st.spinner("Generating meal suggestions..."):
-                        client = genai.Client(api_key=key)
-                        answer = client.models.generate_content(
-                            model="gemini-3.5-flash-lite",
-                            contents=prompt
-                        )
-
-                    if answer.text:
-                        st.markdown("### 🍲 Suggested Indian Meals")
-                        st.markdown(answer.text)
-                    else:
-                        st.warning("Gemini returned an empty response.")
-
-                except Exception as e:
-                    st.error(f"Could not generate suggestions: {e}")
-            else:
-                st.info("Add Gemini API key to enable AI meal suggestions.")
+        if not api_key:
+            st.error("Please configure GEMINI_API_KEY in Streamlit Secrets.")
         else:
-            st.info("Add food items to inventory first.")
+            try:
+                client = genai.Client(api_key=api_key)
+
+                prompt = f"""
+Suggest 5 practical Indian {meal_type} meal ideas
+for a {preference} food preference.
+
+Include:
+- Meal name
+- Ingredients
+- Approximate calories
+- Approximate protein
+- Simple preparation instructions
+
+Nutrition is approximate. Return readable text.
+"""
+
+                response = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=prompt
+                )
+
+                st.markdown(response.text)
+
+            except Exception as e:
+                st.error(f"Meal idea generation failed: {e}")
 
 
 # FRESHKEEP CHAT
 with tabs[6]:
-    st.subheader("Ask FreshKeep")
+    st.subheader("FreshKeep AI Chat")
 
-    st.caption(
-        "Chat answers are AI-generated and can be approximate. "
-        "Don't use for medical advice."
+    st.write(
+        "Ask about Indian food, nutrition estimates, food storage, "
+        "meal planning, or healthy eating."
     )
 
-    question = st.text_input(
-        "Ask about Indian food nutrition, meals, or reducing food waste"
-    )
+    if "chat_history" not in st.session_state:
+        st.session_state["chat_history"] = []
 
-    if st.button("Ask FreshKeep"):
-        key = get_key()
+    for message in st.session_state["chat_history"]:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
 
-        if not question.strip():
-            st.warning("Please type a question.")
+    user_message = st.chat_input("Ask FreshKeep AI...")
 
-        elif not key:
-            st.error("Gemini API key is not configured.")
+    if user_message:
+        st.session_state["chat_history"].append(
+            {
+                "role": "user",
+                "content": user_message
+            }
+        )
 
+        with st.chat_message("user"):
+            st.markdown(user_message)
+
+        api_key = get_key()
+
+        if not api_key:
+            answer = (
+                "Please configure GEMINI_API_KEY in Streamlit Cloud "
+                "Settings → Secrets."
+            )
         else:
-            prompt = """You are FreshKeep AI, a helpful assistant for Indian cuisine,
-everyday nutrition, food storage, expiry awareness and food waste reduction.
-Give concise, practical answers.
-Nutrition estimates are approximate; don't diagnose or replace professional medical advice.
-User question: """ + question
-
             try:
-                with st.spinner("FreshKeep AI is thinking..."):
-                    client = genai.Client(api_key=key)
+                client = genai.Client(api_key=api_key)
 
-                    response = client.models.generate_content(
-                        model="gemini-3.5-flash-lite",
-                        contents=prompt
-                    )
+                conversation = "\n".join(
+                    [
+                        f"{msg['role']}: {msg['content']}"
+                        for msg in st.session_state["chat_history"][-10:]
+                    ]
+                )
 
-                    st.markdown(response.text or "Gemini returned an empty response.")
+                prompt = f"""
+You are FreshKeep AI, a helpful assistant focused on:
+Indian food, nutrition, food inventory, expiry prevention,
+meal planning, and general healthy eating.
+
+Provide clear and practical answers.
+Do not diagnose medical conditions or replace professional medical advice.
+
+Conversation:
+{conversation}
+"""
+
+                response = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=prompt
+                )
+
+                answer = response.text
 
             except Exception as e:
-                st.error(f"Chat error: {e}")
+                answer = f"AI response failed: {e}"
 
-            finally:
-                if "client" in locals():
-                    client.close()
+        st.session_state["chat_history"].append(
+            {
+                "role": "assistant",
+                "content": answer
+            }
+        )
+
+        with st.chat_message("assistant"):
+            st.markdown(answer)
 
 
 # GOALS
 with tabs[7]:
-    st.subheader("Personal nutrition goals")
+    st.subheader("Nutrition Goals")
 
-    goals = db.execute(
-        "SELECT calories, protein FROM goals WHERE user_id=? LIMIT 1"
-    , (USER_ID,)).fetchone()
+    current_goal = db.execute(
+        """
+        SELECT id, calories, protein
+        FROM goals
+        WHERE user_id=?
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (USER_ID,)
+    ).fetchone()
 
-    if goals is None:
+    if current_goal:
+        goal_id = current_goal[0]
+        current_calories = float(current_goal[1] or 2000)
+        current_protein = float(current_goal[2] or 60)
+    else:
         db.execute(
-            "INSERT INTO goals (calories, protein, user_id) VALUES (?, ?, ?)",
+            """
+            INSERT INTO goals(calories, protein, user_id)
+            VALUES (?, ?, ?)
+            """,
             (2000, 60, USER_ID)
         )
         db.commit()
-        goals = (2000, 60)
 
-    # GOAL INPUT FORM
-    with st.form("goal_form"):
-        goal_cal = st.number_input(
+        current_calories = 2000.0
+        current_protein = 60.0
+
+    with st.form("goals_form"):
+        calorie_goal = st.number_input(
             "Daily calorie goal (kcal)",
             min_value=500.0,
-            value=float(goals[0])
+            max_value=10000.0,
+            value=current_calories
         )
 
-        goal_pro = st.number_input(
+        protein_goal = st.number_input(
             "Daily protein goal (g)",
             min_value=10.0,
-            value=float(goals[1])
+            max_value=500.0,
+            value=current_protein
         )
 
-        if st.form_submit_button("Update goals"):
+        if st.form_submit_button("Save goals"):
             db.execute(
-                "UPDATE goals SET calories=?, protein=? WHERE user_id=?",
-                (goal_cal, goal_pro, USER_ID)
+                """
+                UPDATE goals
+                SET calories=?, protein=?
+                WHERE user_id=?
+                """,
+                (calorie_goal, protein_goal, USER_ID)
             )
-            db.commit()
-            st.success("Goals updated.")
 
-    # TODAY'S PROGRESS
-    today = db.execute(
+            db.commit()
+            st.success("Your goals have been saved.")
+            st.rerun()
+
+    today_meals = pd.read_sql_query(
         """
-        SELECT COALESCE(SUM(calories), 0),
-               COALESCE(SUM(protein), 0)
+        SELECT calories, protein
         FROM meals
         WHERE day=? AND user_id=?
         """,
-        (date.today().isoformat(), USER_ID)
-    ).fetchone()
-
-    st.metric(
-        "Calories progress",
-        f"{today[0]:.0f} / {goal_cal} kcal"
+        db,
+        params=(date.today().isoformat(), USER_ID)
     )
 
-    st.progress(
-        min(1.0, today[0] / goal_cal) if goal_cal else 0
+    today_calories = (
+        pd.to_numeric(today_meals["calories"], errors="coerce")
+        .fillna(0)
+        .sum()
     )
 
-    st.metric(
-        "Protein progress",
-        f"{today[1]:.1f} / {goal_pro} g"
+    today_protein = (
+        pd.to_numeric(today_meals["protein"], errors="coerce")
+        .fillna(0)
+        .sum()
     )
 
-    st.progress(
-        min(1.0, today[1] / goal_pro) if goal_pro else 0
+    st.subheader("Today's progress")
+
+    c1, c2 = st.columns(2)
+
+    c1.metric(
+        "Calories consumed",
+        f"{today_calories:.0f} / {calorie_goal:.0f} kcal"
+    )
+
+    c2.metric(
+        "Protein consumed",
+        f"{today_protein:.1f} / {protein_goal:.1f} g"
+    )
+
+    calorie_progress = min(
+        today_calories / calorie_goal if calorie_goal else 0,
+        1.0
+    )
+
+    protein_progress = min(
+        today_protein / protein_goal if protein_goal else 0,
+        1.0
+    )
+
+    st.write("Calorie progress")
+    st.progress(calorie_progress)
+
+    st.write("Protein progress")
+    st.progress(protein_progress)
+
+    st.caption(
+        "Nutrition goals are personal estimates, not medical prescriptions."
     )
 
 
-st.divider()
-
-st.caption(
-    "FreshKeep AI is an educational prototype. Image recognition and "
-    "nutrition values can be wrong; verify food and portions. "
-    "It is not medical advice."
-)
-
-
+# CLOSE DATABASE CONNECTION
+db.close()
