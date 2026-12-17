@@ -14,21 +14,54 @@ st.caption("Indian food nutrition • daily health tracking • food expiry prev
 DB = "freshkeep.db"
 def conn():
     c = sqlite3.connect(DB, check_same_thread=False)
-    c.execute("""CREATE TABLE IF NOT EXISTS meals
+
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS meals
         (id INTEGER PRIMARY KEY, day TEXT, food TEXT, portion TEXT,
-         calories REAL, protein REAL, carbs REAL, fat REAL)""")
-    c.execute("""CREATE TABLE IF NOT EXISTS health
+         calories REAL, protein REAL, carbs REAL, fat REAL)
+    """)
+
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS health
         (id INTEGER PRIMARY KEY, day TEXT, weight REAL, water REAL,
-         activity TEXT, notes TEXT)""")
-    c.execute("""CREATE TABLE IF NOT EXISTS inventory
-        (id INTEGER PRIMARY KEY, food TEXT, quantity TEXT, expiry TEXT)""")
-    c.execute("""CREATE TABLE IF NOT EXISTS goals
-        (id INTEGER PRIMARY KEY, calories REAL, protein REAL)""")
-    if not c.execute("SELECT count(*) FROM goals").fetchone()[0]:
-        c.execute("INSERT INTO goals(calories, protein) VALUES(2000, 60)")
+         activity TEXT, notes TEXT)
+    """)
+
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS inventory
+        (id INTEGER PRIMARY KEY, food TEXT, quantity TEXT, expiry TEXT)
+    """)
+
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS goals
+        (id INTEGER PRIMARY KEY, calories REAL DEFAULT 2000,
+         protein REAL DEFAULT 60)
+    """)
+
+    # Fix older goals tables that may have a different structure
+    columns = [
+        row[1] for row in c.execute("PRAGMA table_info(goals)").fetchall()
+    ]
+
+    if "calories" not in columns:
+        c.execute(
+            "ALTER TABLE goals ADD COLUMN calories REAL DEFAULT 2000"
+        )
+
+    if "protein" not in columns:
+        c.execute(
+            "ALTER TABLE goals ADD COLUMN protein REAL DEFAULT 60"
+        )
+
+    count = c.execute("SELECT count(*) FROM goals").fetchone()[0]
+
+    if count == 0:
+        c.execute(
+            "INSERT INTO goals(calories, protein) VALUES(2000, 60)"
+        )
+
     c.commit()
     return c
-
 db = conn()
 def get_key():
     try:
