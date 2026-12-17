@@ -859,115 +859,68 @@ Conversation:
 
 # GOALS
 with tabs[7]:
-    st.subheader("Nutrition Goals")
+    st.subheader("Personal nutrition goals")
 
-   goals = db.execute(
-    "SELECT calories, protein FROM goals WHERE user_id=? LIMIT 1",
-    (USER_ID,)
-).fetchone()
+    goals = db.execute(
+        "SELECT calories, protein FROM goals WHERE user_id=? LIMIT 1",
+        (USER_ID,)
+    ).fetchone()
 
-    if current_goal:
-        goal_id = current_goal[0]
-        current_calories = float(current_goal[1] or 2000)
-        current_protein = float(current_goal[2] or 60)
-    else:
+    if goals is None:
         db.execute(
-            """
-            INSERT INTO goals(calories, protein, user_id)
-            VALUES (?, ?, ?)
-            """,
+            "INSERT INTO goals (calories, protein, user_id) VALUES (?, ?, ?)",
             (2000, 60, USER_ID)
         )
         db.commit()
+        goals = (2000, 60)
 
-        current_calories = 2000.0
-        current_protein = 60.0
-
-    with st.form("goals_form"):
-        calorie_goal = st.number_input(
+    with st.form("goal_form"):
+        goal_cal = st.number_input(
             "Daily calorie goal (kcal)",
             min_value=500.0,
-            max_value=10000.0,
-            value=current_calories
+            value=float(goals[0])
         )
 
-        protein_goal = st.number_input(
+        goal_pro = st.number_input(
             "Daily protein goal (g)",
             min_value=10.0,
-            max_value=500.0,
-            value=current_protein
+            value=float(goals[1])
         )
 
-        if st.form_submit_button("Save goals"):
+        if st.form_submit_button("Update goals"):
             db.execute(
-                """
-                UPDATE goals
-                SET calories=?, protein=?
-                WHERE user_id=?
-                """,
-                (calorie_goal, protein_goal, USER_ID)
+                "UPDATE goals SET calories=?, protein=? WHERE user_id=?",
+                (goal_cal, goal_pro, USER_ID)
             )
-
             db.commit()
-            st.success("Your goals have been saved.")
-            st.rerun()
+            st.success("Goals updated.")
 
-    today_meals = pd.read_sql_query(
+    today = db.execute(
         """
-        SELECT calories, protein
+        SELECT COALESCE(SUM(calories), 0),
+               COALESCE(SUM(protein), 0)
         FROM meals
         WHERE day=? AND user_id=?
         """,
-        db,
-        params=(date.today().isoformat(), USER_ID)
+        (date.today().isoformat(), USER_ID)
+    ).fetchone()
+
+    st.metric(
+        "Calories progress",
+        f"{today[0]:.0f} / {goal_cal} kcal"
     )
 
-    today_calories = (
-        pd.to_numeric(today_meals["calories"], errors="coerce")
-        .fillna(0)
-        .sum()
+    st.progress(
+        min(1.0, today[0] / goal_cal) if goal_cal else 0
     )
 
-    today_protein = (
-        pd.to_numeric(today_meals["protein"], errors="coerce")
-        .fillna(0)
-        .sum()
+    st.metric(
+        "Protein progress",
+        f"{today[1]:.1f} / {goal_pro} g"
     )
 
-    st.subheader("Today's progress")
-
-    c1, c2 = st.columns(2)
-
-    c1.metric(
-        "Calories consumed",
-        f"{today_calories:.0f} / {calorie_goal:.0f} kcal"
+    st.progress(
+        min(1.0, today[1] / goal_pro) if goal_pro else 0
     )
-
-    c2.metric(
-        "Protein consumed",
-        f"{today_protein:.1f} / {protein_goal:.1f} g"
-    )
-
-    calorie_progress = min(
-        today_calories / calorie_goal if calorie_goal else 0,
-        1.0
-    )
-
-    protein_progress = min(
-        today_protein / protein_goal if protein_goal else 0,
-        1.0
-    )
-
-    st.write("Calorie progress")
-    st.progress(calorie_progress)
-
-    st.write("Protein progress")
-    st.progress(protein_progress)
-
-    st.caption(
-        "Nutrition goals are personal estimates, not medical prescriptions."
-    )
-
-
 # CLOSE DATABASE CONNECTION
 db.close()
