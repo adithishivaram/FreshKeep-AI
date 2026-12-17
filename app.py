@@ -1,658 +1,229 @@
-
 import streamlit as st
 import sqlite3
-from datetime import date, timedelta
 import pandas as pd
+from datetime import date, datetime, timedelta
+from PIL import Image
+import io, json
+from google import genai
+from google.genai import types
 
 st.set_page_config(page_title="FreshKeep AI", page_icon="🥗", layout="wide")
+st.title("🥗 FreshKeep AI")
+st.caption("Indian food nutrition • daily health tracking • food expiry prevention")
 
 DB = "freshkeep.db"
+def conn():
+    c = sqlite3.connect(DB, check_same_thread=False)
+    c.execute("""CREATE TABLE IF NOT EXISTS meals
+        (id INTEGER PRIMARY KEY, day TEXT, food TEXT, portion TEXT,
+         calories REAL, protein REAL, carbs REAL, fat REAL)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS health
+        (id INTEGER PRIMARY KEY, day TEXT, weight REAL, water REAL,
+         activity TEXT, notes TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS inventory
+        (id INTEGER PRIMARY KEY, food TEXT, quantity TEXT, expiry TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS goals
+        (id INTEGER PRIMARY KEY, calories REAL, protein REAL)""")
+    if not c.execute("SELECT count(*) FROM goals").fetchone()[0]:
+        c.execute("INSERT INTO goals(calories, protein) VALUES(2000, 60)")
+    c.commit()
+    return c
 
-FOODS = {
-    "Rice, cooked": (130, 2.7),
-    "Egg, boiled": (155, 13.0),
-    "Chicken breast, cooked": (165, 31.0),
-    "Milk": (61, 3.2),
-    "Curd": (98, 3.5),
-    "Paneer": (265, 18.3),
-    "Dal, cooked": (116, 7.5),
-    "Chapati": (297, 9.0),
-    "Oats": (389, 16.9),
-    "Banana": (89, 1.1),
-    "Apple": (52, 0.3),
-    "Bread": (265, 9.0),
-    "Peanuts": (567, 25.8),
-    "Tofu": (76, 8.0),
-    "Potato, boiled": (87, 1.9),
-    "Custom food": (0, 0)
-}
+db = conn()
+def get_key():
+    try:
+        return st.secrets["GEMINI_API_KEY"]
+    except Exception:
+        return os.getenv("GEMINI_API_KEY", "")
 
-
-def connect():
-    con = sqlite3.connect(DB, check_same_thread=False)
-
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS meals(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            day TEXT,
-            food TEXT,
-            grams REAL,
-            calories REAL,
-            protein REAL
+def estimate_image(image, portion):
+    key = get_key()
+    if not key:
+        st.error("Gemini API key missing. Add GEMINI_API_KEY in Streamlit Cloud → Settings → Secrets.")
+        return None
+    client = genai.Client(api_key=key)
+    prompt = f"""
+You are a food recognition and nutrition estimation assistant focused on Indian cuisine.
+Analyze the image and identify the most likely food or foods (Indian foods across regions:
+South Indian, North Indian, East Indian, West Indian, snacks, sweets, beverages, thalis).
+Portion provided by user: {portion}.
+Estimate nutrition for this portion. Do not claim exactness; values are approximate.
+If image is unclear, state that and give a low-confidence identification.
+Return ONLY valid JSON with keys:
+food_name (string), confidence (string: High/Medium/Low),
+portion (string), calories_kcal (number), protein_g (number),
+carbs_g (number), fat_g (number), ingredients (array of strings),
+description (string), estimation_note (string).
+"""
+    try:
+        response = client.models.generate_content(
+            model="gemini-3.8-flash",
+            contents=[prompt, types.Part.from_bytes(data=image, mime_type="image/jpeg")],
+            config=types.GenerateContentConfig(temperature=0.2)
         )
-    """)
+        raw = response.text.strip()
+        raw = raw.removeprefix("```json").removesuffix("```").strip()
+        return json.loads(raw)
+    except Exception as e:
+        st.error(f"Image analysis failed: {e}")
+        return None
 
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS health(
-            day TEXT PRIMARY KEY,
-            weight REAL,
-            water_ml REAL,
-            activity_min REAL,
-            notes TEXT
-        )
-    """)
-
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS inventory(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            item TEXT,
-            quantity TEXT,
-            expiry TEXT,
-            notes TEXT
-        )
-    """)
-
-    con.execute("""
-        CREATE TABLE IF NOT EXISTS goals(
-            day TEXT PRIMARY KEY,
-            calorie_goal REAL,
-            protein_goal REAL
-        )
-    """)
-
-    con.commit()
-    return con
-
-
-con = connect()
-today = date.today()
-
-st.title("🥗 FreshKeep AI")
-st.subheader("Your Personal Nutrition, Health & Food Expiry Assistant")
-
-st.write(
-    "Track meals, estimate calories and protein, monitor health, "
-    "and manage food expiry dates."
-)
-
-tabs = st.tabs([
-    "🍽️ Nutrition & Goals",
-    "❤️ Health Tracker",
-    "🧊 Food Inventory",
-    "📈 Weekly Analytics",
-    "🍲 Meal Suggestions",
-    "📷 Food Image Recognition",
-    "💬 FreshKeep Chatbot"
-])
-
-# ---------------- NUTRITION TRACKER ----------------
+tabs = st.tabs(["📸 Food Image AI", "🍽️ Nutrition Tracker", "💧 Health Records",
+                "🥫 Food Inventory", "📊 Weekly Analytics", "🍲 Meal Ideas", "💬 FreshKeep Chat", "🎯 Goals"])
 
 with tabs[0]:
-
-    st.header("Meal Logging")
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-        food = st.selectbox("Select Food", list(FOODS.keys()))
-
-        grams = st.number_input(
-            "Amount consumed (g/ml)",
-            min_value=1.0,
-            value=100.0,
-            step=25.0
-        )
-
-    with col2:
-        if food == "Custom food":
-
-            kcal100 = st.number_input(
-                "Calories per 100g",
-                min_value=0.0
-            )
-
-            protein100 = st.number_input(
-                "Protein per 100g",
-                min_value=0.0
-            )
-
-        else:
-            kcal100, protein100 = FOODS[food]
-
-            st.metric("Calories per 100g", f"{kcal100} kcal")
-            st.metric("Protein per 100g", f"{protein100} g")
-
-    with col3:
-        meal_date = st.date_input("Consumed on", value=today)
-
-        calories = kcal100 * grams / 100
-        protein = protein100 * grams / 100
-
-        st.metric("Serving Calories", f"{calories:.0f} kcal")
-        st.metric("Serving Protein", f"{protein:.1f} g")
-
-    if st.button("Save Meal", type="primary"):
-
-        con.execute("""
-            INSERT INTO meals(day, food, grams, calories, protein)
-            VALUES (?, ?, ?, ?, ?)
-        """, (
-            meal_date.isoformat(),
-            food,
-            grams,
-            calories,
-            protein
-        ))
-
-        con.commit()
-        st.success("Meal saved successfully!")
-
-    st.divider()
-
-    selected_date = st.date_input(
-        "Review Daily Intake",
-        value=today,
-        key="review_date"
-    )
-
-    rows = con.execute("""
-        SELECT id, food, grams, calories, protein
-        FROM meals
-        WHERE day = ?
-        ORDER BY id DESC
-    """, (selected_date.isoformat(),)).fetchall()
-
-    total_calories = sum(row[3] for row in rows)
-    total_protein = sum(row[4] for row in rows)
-
-    col1, col2 = st.columns(2)
-
-    col1.metric("Daily Calories", f"{total_calories:.0f} kcal")
-    col2.metric("Daily Protein", f"{total_protein:.1f} g")
-
-    st.subheader("🎯 Personalized Nutrition Goals")
-
-    saved_goal = con.execute("""
-        SELECT calorie_goal, protein_goal
-        FROM goals
-        WHERE day = ?
-    """, (selected_date.isoformat(),)).fetchone()
-
-    default_calories = saved_goal[0] if saved_goal else 2000.0
-    default_protein = saved_goal[1] if saved_goal else 60.0
-
-    calorie_goal = st.number_input(
-        "Daily Calorie Goal",
-        min_value=1.0,
-        value=float(default_calories),
-        key="calorie_goal"
-    )
-
-    protein_goal = st.number_input(
-        "Daily Protein Goal (g)",
-        min_value=1.0,
-        value=float(default_protein),
-        key="protein_goal"
-    )
-
-    if st.button("Save Nutrition Goals"):
-
-        con.execute("""
-            INSERT OR REPLACE INTO goals
-            (day, calorie_goal, protein_goal)
-            VALUES (?, ?, ?)
-        """, (
-            selected_date.isoformat(),
-            calorie_goal,
-            protein_goal
-        ))
-
-        con.commit()
-        st.success("Goals saved!")
-
-    st.write("Calorie Progress")
-    st.progress(min(total_calories / calorie_goal, 1.0))
-
-    st.write("Protein Progress")
-    st.progress(min(total_protein / protein_goal, 1.0))
-
-    if rows:
-
-        st.dataframe(
-            pd.DataFrame([
-                {
-                    "Food": row[1],
-                    "Quantity (g)": row[2],
-                    "Calories": round(row[3]),
-                    "Protein (g)": round(row[4], 1)
-                }
-                for row in rows
-            ]),
-            use_container_width=True
-        )
-
-        delete_id = st.selectbox(
-            "Select Meal ID to Delete",
-            [row[0] for row in rows]
-        )
-
-        if st.button("Delete Meal"):
-            con.execute(
-                "DELETE FROM meals WHERE id = ?",
-                (delete_id,)
-            )
-            con.commit()
-            st.rerun()
-
-# ---------------- HEALTH TRACKER ----------------
+    st.subheader("AI Indian Food Recognition")
+    st.write("Upload a meal photo. Gemini vision attempts to recognize the food and estimate nutrition.")
+    uploaded = st.file_uploader("Upload food image", type=["jpg","jpeg","png","webp"])
+    portion = st.selectbox("Approximate portion", ["1 serving / plate", "Small serving", "Large serving", "2 servings", "Custom portion"])
+    custom = st.text_input("Describe custom portion (optional)", placeholder="e.g. 2 medium dosas and 1 small bowl sambar")
+    portion_text = custom if portion == "Custom portion" and custom else portion
+    if uploaded:
+        image = Image.open(uploaded).convert("RGB")
+        st.image(image, caption="Uploaded food photo", use_container_width=True)
+        if st.button("✨ Identify food & estimate nutrition", type="primary"):
+            with st.spinner("Analyzing image…"):
+                buf = io.BytesIO()
+                image.save(buf, format="JPEG", quality=90)
+                result = estimate_image(buf.getvalue(), portion_text)
+            if result:
+                st.session_state["food_ai_result"] = result
+    result = st.session_state.get("food_ai_result")
+    if result:
+        st.markdown(f"### {result.get('food_name','Identified food')}")
+        st.caption(f"Confidence: {result.get('confidence','Unspecified')} • Portion: {result.get('portion',portion_text)}")
+        cols = st.columns(4)
+        for col, label, key, unit in zip(cols, ["Calories","Protein","Carbs","Fat"],
+            ["calories_kcal","protein_g","carbs_g","fat_g"], ["kcal","g","g","g"]):
+            col.metric(label, f"{result.get(key,0)} {unit}")
+        st.write("**Likely ingredients:**", ", ".join(result.get("ingredients", [])))
+        st.write(result.get("description",""))
+        st.info(result.get("estimation_note","Nutrition is approximate; recipe and oil quantity affect values."))
+        if st.button("➕ Add recognized food to today's tracker"):
+            db.execute("INSERT INTO meals(day,food,portion,calories,protein,carbs,fat) VALUES(?,?,?,?,?,?,?)",
+                (date.today().isoformat(), result.get("food_name","Food"), result.get("portion",portion_text),
+                 float(result.get("calories_kcal",0)), float(result.get("protein_g",0)),
+                 float(result.get("carbs_g",0)), float(result.get("fat_g",0))))
+            db.commit()
+            st.success("Added to today's nutrition tracker!")
 
 with tabs[1]:
-
-    st.header("❤️ Daily Health Tracker")
-
-    existing = con.execute("""
-        SELECT weight, water_ml, activity_min, notes
-        FROM health
-        WHERE day = ?
-    """, (today.isoformat(),)).fetchone()
-
-    col1, col2, col3 = st.columns(3)
-
-    weight = col1.number_input(
-        "Weight (kg)",
-        min_value=0.0,
-        value=float(existing[0]) if existing and existing[0] else 0.0
-    )
-
-    water = col2.number_input(
-        "Water Intake (ml)",
-        min_value=0.0,
-        value=float(existing[1]) if existing and existing[1] else 0.0
-    )
-
-    activity = col3.number_input(
-        "Activity Minutes",
-        min_value=0.0,
-        value=float(existing[2]) if existing and existing[2] else 0.0
-    )
-
-    notes = st.text_area(
-        "Daily Health Notes",
-        value=existing[3] if existing and existing[3] else ""
-    )
-
-    if st.button("Save Health Record"):
-
-        con.execute("""
-            INSERT OR REPLACE INTO health
-            (day, weight, water_ml, activity_min, notes)
-            VALUES (?, ?, ?, ?, ?)
-        """, (
-            today.isoformat(),
-            weight,
-            water,
-            activity,
-            notes
-        ))
-
-        con.commit()
-        st.success("Health record saved!")
-
-    health_records = con.execute("""
-        SELECT day, weight, water_ml, activity_min, notes
-        FROM health
-        ORDER BY day DESC
-        LIMIT 30
-    """).fetchall()
-
-    if health_records:
-
-        st.subheader("Health History")
-
-        st.dataframe(
-            pd.DataFrame(health_records, columns=[
-                "Date",
-                "Weight (kg)",
-                "Water (ml)",
-                "Activity (min)",
-                "Notes"
-            ]),
-            use_container_width=True
-        )
-
-# ---------------- FOOD INVENTORY ----------------
+    st.subheader("Log a meal")
+    with st.form("meal_form"):
+        food = st.text_input("Food name", placeholder="e.g. Masala dosa")
+        serving = st.text_input("Portion", "1 serving")
+        c1,c2,c3,c4 = st.columns(4)
+        kcal = c1.number_input("Calories (kcal)", min_value=0.0, value=300.0)
+        protein = c2.number_input("Protein (g)", min_value=0.0, value=8.0)
+        carbs = c3.number_input("Carbs (g)", min_value=0.0, value=45.0)
+        fat = c4.number_input("Fat (g)", min_value=0.0, value=10.0)
+        if st.form_submit_button("Save meal"):
+            if food.strip():
+                db.execute("INSERT INTO meals(day,food,portion,calories,protein,carbs,fat) VALUES(?,?,?,?,?,?,?)",
+                    (date.today().isoformat(),food,serving,kcal,protein,carbs,fat))
+                db.commit(); st.success("Meal saved.")
+    meals = pd.read_sql_query("SELECT * FROM meals WHERE day=? ORDER BY id DESC", db, params=(date.today().isoformat(),))
+    if not meals.empty:
+        st.dataframe(meals.drop(columns=["id"]), use_container_width=True)
+        st.write("**Today's totals**")
+        metrics = meals[["calories","protein","carbs","fat"]].sum()
+        c1,c2,c3,c4 = st.columns(4)
+        c1.metric("Calories",f"{metrics.calories:.0f} kcal"); c2.metric("Protein",f"{metrics.protein:.1f} g")
+        c3.metric("Carbs",f"{metrics.carbs:.1f} g"); c4.metric("Fat",f"{metrics.fat:.1f} g")
+        if st.button("Delete today's meal entries"):
+            db.execute("DELETE FROM meals WHERE day=?", (date.today().isoformat(),)); db.commit(); st.rerun()
+    else: st.info("No meals logged today yet.")
 
 with tabs[2]:
-
-    st.header("🧊 Food Expiry Tracker")
-
-    with st.form("inventory_form"):
-
-        item = st.text_input("Food Item")
-        quantity = st.text_input("Quantity")
-
-        expiry = st.date_input(
-            "Expiry Date",
-            value=today + timedelta(days=5)
-        )
-
-        storage_notes = st.text_input("Storage Notes")
-
-        submit = st.form_submit_button("Add Food Item")
-
-    if submit:
-
-        if item.strip():
-
-            con.execute("""
-                INSERT INTO inventory(item, quantity, expiry, notes)
-                VALUES (?, ?, ?, ?)
-            """, (
-                item.strip(),
-                quantity,
-                expiry.isoformat(),
-                storage_notes
-            ))
-
-            con.commit()
-            st.success("Food item added!")
-
-        else:
-            st.warning("Enter a food item.")
-
-    inventory = con.execute("""
-        SELECT id, item, quantity, expiry, notes
-        FROM inventory
-        ORDER BY expiry
-    """).fetchall()
-
-    if inventory:
-
-        for row in inventory:
-
-            item_id, name, qty, exp, notes = row
-
-            days_left = (
-                date.fromisoformat(exp) - today
-            ).days
-
-            if days_left < 0:
-                status = "🚨 Past date — verify"
-
-            elif days_left <= 3:
-                status = "🔔 Use soon"
-
-            else:
-                status = "✅ Not urgent"
-
-            with st.container(border=True):
-
-                col1, col2, col3 = st.columns([2, 2, 1])
-
-                col1.markdown(f"### {name}")
-                col1.write(f"Quantity: {qty}")
-
-                col2.write(f"Expiry: {exp}")
-                col2.write(status)
-                col2.caption(notes)
-
-                if col3.button("Remove", key=f"remove_{item_id}"):
-
-                    con.execute(
-                        "DELETE FROM inventory WHERE id = ?",
-                        (item_id,)
-                    )
-
-                    con.commit()
-                    st.rerun()
-
-# ---------------- WEEKLY ANALYTICS ----------------
+    st.subheader("Daily health records")
+    with st.form("health_form"):
+        weight = st.number_input("Weight (kg)", min_value=0.0, value=60.0)
+        water = st.number_input("Water intake (litres)", min_value=0.0, value=2.0)
+        activity = st.selectbox("Activity", ["Sedentary","Light","Moderate","Active","Very active"])
+        notes = st.text_area("Notes")
+        if st.form_submit_button("Save health record"):
+            db.execute("INSERT INTO health(day,weight,water,activity,notes) VALUES(?,?,?,?,?)",
+                (date.today().isoformat(),weight,water,activity,notes)); db.commit(); st.success("Record saved.")
+    h = pd.read_sql_query("SELECT day,weight,water,activity,notes FROM health ORDER BY day DESC LIMIT 30",db)
+    st.dataframe(h,use_container_width=True)
 
 with tabs[3]:
-
-    st.header("📈 Weekly Health Analytics")
-
-    start_date = today - timedelta(days=6)
-
-    meals = con.execute("""
-        SELECT day, SUM(calories), SUM(protein)
-        FROM meals
-        WHERE day >= ? AND day <= ?
-        GROUP BY day
-        ORDER BY day
-    """, (
-        start_date.isoformat(),
-        today.isoformat()
-    )).fetchall()
-
-    df = pd.DataFrame(
-        meals,
-        columns=["Date", "Calories", "Protein"]
-    )
-
-    if not df.empty:
-
-        df["Date"] = pd.to_datetime(df["Date"])
-
-        st.subheader("Calories Per Day")
-        st.line_chart(df.set_index("Date")["Calories"])
-
-        st.subheader("Protein Per Day")
-        st.bar_chart(df.set_index("Date")["Protein"])
-
-    else:
-        st.info("Add meals to view weekly analytics.")
-
-    health = con.execute("""
-        SELECT day, water_ml, activity_min
-        FROM health
-        WHERE day >= ? AND day <= ?
-        ORDER BY day
-    """, (
-        start_date.isoformat(),
-        today.isoformat()
-    )).fetchall()
-
-    hdf = pd.DataFrame(
-        health,
-        columns=["Date", "Water", "Activity"]
-    )
-
-    if not hdf.empty:
-
-        hdf["Date"] = pd.to_datetime(hdf["Date"])
-
-        st.subheader("Water Intake")
-        st.line_chart(hdf.set_index("Date")["Water"])
-
-        st.subheader("Physical Activity")
-        st.bar_chart(hdf.set_index("Date")["Activity"])
-
-# ---------------- MEAL SUGGESTIONS ----------------
+    st.subheader("Food inventory & expiry alerts")
+    with st.form("inventory_form"):
+        item = st.text_input("Food item", placeholder="e.g. Milk, tomatoes, rice")
+        quantity = st.text_input("Quantity", "1 pack")
+        expiry = st.date_input("Expiry date", value=date.today()+timedelta(days=3))
+        if st.form_submit_button("Add inventory item"):
+            if item.strip():
+                db.execute("INSERT INTO inventory(food,quantity,expiry) VALUES(?,?,?)",
+                    (item,quantity,expiry.isoformat())); db.commit(); st.success("Inventory item added.")
+    inv = pd.read_sql_query("SELECT * FROM inventory ORDER BY expiry",db)
+    if not inv.empty:
+        for _, row in inv.iterrows():
+            days = (date.fromisoformat(row["expiry"]) - date.today()).days
+            status = "⛔ Expired" if days < 0 else "🔴 Expires today" if days == 0 else "🟠 Expires soon" if days <= 3 else "🟢 Fresh"
+            st.write(f"**{row['food']}** — {row['quantity']} • expiry {row['expiry']} • {status}")
+        st.dataframe(inv.drop(columns=["id"]),use_container_width=True)
+        item_to_delete = st.selectbox("Remove item", inv["id"].tolist(), format_func=lambda x: inv.loc[inv.id==x,"food"].iloc[0])
+        if st.button("Remove selected inventory item"):
+            db.execute("DELETE FROM inventory WHERE id=?",(int(item_to_delete),)); db.commit(); st.rerun()
+    else: st.info("Inventory is empty.")
 
 with tabs[4]:
-
-    st.header("🍲 Meal Suggestions")
-
-    inventory_items = [
-        row[1].lower()
-        for row in con.execute(
-            "SELECT id, item, quantity, expiry, notes FROM inventory"
-        ).fetchall()
-    ]
-
-    recipes = [
-        ("Egg Rice Bowl", ["egg", "rice"]),
-        ("Dal with Chapati", ["dal", "chapati"]),
-        ("Paneer Chapati Wrap", ["paneer", "chapati"]),
-        ("Oats and Banana", ["oat", "banana"]),
-        ("Curd Rice", ["curd", "rice"]),
-        ("Tofu Rice Bowl", ["tofu", "rice"])
-    ]
-
-    found = False
-
-    for recipe, ingredients in recipes:
-
-        if all(
-            any(ingredient in item for item in inventory_items)
-            for ingredient in ingredients
-        ):
-
-            st.success(f"🍽️ {recipe}")
-            found = True
-
-    if not found:
-
-        st.info(
-            "Add ingredients like rice, eggs, dal, "
-            "chapati, paneer, oats, or banana to inventory."
-        )
-
-# ---------------- FOOD IMAGE RECOGNITION ----------------
+    st.subheader("Weekly nutrition analytics")
+    start = (date.today()-timedelta(days=6)).isoformat()
+    weekly = pd.read_sql_query("SELECT day, SUM(calories) calories, SUM(protein) protein FROM meals WHERE day>=? GROUP BY day ORDER BY day",db,params=(start,))
+    if not weekly.empty:
+        st.line_chart(weekly.set_index("day")[["calories","protein"]])
+        st.dataframe(weekly,use_container_width=True)
+    else: st.info("Log meals to see your charts.")
 
 with tabs[5]:
-
-    st.header("📷 Food Image Recognition")
-
-    image = st.file_uploader(
-        "Upload Food Image",
-        type=["png", "jpg", "jpeg"]
-    )
-
-    if image:
-
-        st.image(image, width=350)
-
-        st.info(
-            "This prototype displays uploaded images. "
-            "Real AI image classification needs a connected model."
-        )
-
-        manual_food = st.selectbox(
-            "Select identified food manually",
-            list(FOODS.keys())
-        )
-
-        amount = st.number_input(
-            "Estimated Portion (g)",
-            min_value=1.0,
-            value=100.0
-        )
-
-        if manual_food != "Custom food":
-
-            kcal, protein = FOODS[manual_food]
-
-            st.metric(
-                "Estimated Calories",
-                f"{kcal * amount / 100:.0f} kcal"
-            )
-
-            st.metric(
-                "Estimated Protein",
-                f"{protein * amount / 100:.1f} g"
-            )
-
-# ---------------- CHATBOT ----------------
+    st.subheader("Meal ideas from your inventory")
+    inventory_names = db.execute("SELECT food FROM inventory").fetchall()
+    items = [r[0] for r in inventory_names]
+    st.write("Available ingredients:", ", ".join(items) if items else "No items added yet.")
+    if st.button("Suggest Indian meal ideas"):
+        if items:
+            prompt = "Suggest 5 practical Indian meal ideas using some of these ingredients: " + ", ".join(items) + ". Include brief preparation idea and avoid claiming exact nutrition."
+            if get_key():
+                try:
+                    answer = genai.Client(api_key=get_key()).models.generate_content(model="gemini-3.8-flash",contents=prompt)
+                    st.markdown(answer.text)
+                except Exception as e: st.error(f"Could not generate suggestions: {e}")
+            else: st.info("Add Gemini API key to enable AI meal suggestions.")
+        else: st.info("Add food items to inventory first.")
 
 with tabs[6]:
+    st.subheader("Ask FreshKeep")
+    st.caption("Chat answers are AI-generated and can be approximate. Don't use for medical advice.")
+    question = st.text_input("Ask about Indian food nutrition, meals, or reducing food waste")
+    if st.button("Ask FreshKeep"):
+        if question and get_key():
+            try:
+                prompt = """You are FreshKeep AI, a helpful assistant for Indian cuisine, everyday nutrition,
+food storage, expiry awareness and food waste reduction. Give concise, practical answers.
+Nutrition estimates are approximate; don't diagnose or replace professional medical advice.
+User question: """ + question
+                response = genai.Client(api_key=get_key()).models.generate_content(model="gemini-3.8-flash",contents=prompt)
+                st.markdown(response.text)
+            except Exception as e: st.error(f"Chat error: {e}")
+        elif not get_key(): st.error("Gemini API key is not configured.")
+        else: st.warning("Please type a question.")
 
-    st.header("💬 FreshKeep AI Chatbot")
+with tabs[7]:
+    st.subheader("Personal nutrition goals")
+    goals = db.execute("SELECT calories,protein FROM goals ORDER BY id DESC LIMIT 1").fetchone()
+    with st.form("goal_form"):
+        goal_cal = st.number_input("Daily calorie goal (kcal)",min_value=500.0,value=float(goals[0]))
+        goal_pro = st.number_input("Daily protein goal (g)",min_value=10.0,value=float(goals[1]))
+        if st.form_submit_button("Update goals"):
+            db.execute("UPDATE goals SET calories=?,protein=?",(goal_cal,goal_pro)); db.commit(); st.success("Goals updated.")
+    today = db.execute("SELECT COALESCE(SUM(calories),0), COALESCE(SUM(protein),0) FROM meals WHERE day=?",(date.today().isoformat(),)).fetchone()
+    st.metric("Calories progress",f"{today[0]:.0f} / {goal_cal} kcal")
+    st.progress(min(1.0,today[0]/goal_cal) if goal_cal else 0)
+    st.metric("Protein progress",f"{today[1]:.1f} / {goal_pro} g")
+    st.progress(min(1.0,today[1]/goal_pro) if goal_pro else 0)
 
-    question = st.text_input(
-        "Ask FreshKeep",
-        placeholder="How much protein did I consume today?"
-    )
-
-    if st.button("Ask AI"):
-
-        q = question.lower()
-
-        totals = con.execute("""
-            SELECT SUM(calories), SUM(protein)
-            FROM meals
-            WHERE day = ?
-        """, (today.isoformat(),)).fetchone()
-
-        calories = totals[0] or 0
-        protein = totals[1] or 0
-
-        inventory = con.execute("""
-            SELECT item, expiry
-            FROM inventory
-            ORDER BY expiry
-        """).fetchall()
-
-        if "protein" in q:
-
-            st.info(
-                f"Your logged protein intake today is "
-                f"approximately {protein:.1f} g."
-            )
-
-        elif "calorie" in q:
-
-            st.info(
-                f"Your logged calorie intake today is "
-                f"approximately {calories:.0f} kcal."
-            )
-
-        elif "expir" in q or "soon" in q:
-
-            near = [
-                f"{name}: {exp}"
-                for name, exp in inventory
-                if (date.fromisoformat(exp) - today).days <= 3
-            ]
-
-            st.info(
-                "Items needing attention: "
-                + (", ".join(near) if near else "None found.")
-            )
-
-        elif "meal" in q or "suggest" in q:
-
-            st.info(
-                "Open the Meal Suggestions tab to find "
-                "ideas based on your inventory."
-            )
-
-        elif "health" in q or "water" in q:
-
-            health = con.execute("""
-                SELECT weight, water_ml, activity_min, notes
-                FROM health
-                WHERE day = ?
-            """, (today.isoformat(),)).fetchone()
-
-            st.info(
-                f"Today's health record: {health}"
-                if health else
-                "No health record saved today."
-            )
-
-        else:
-
-            st.info(
-                "Try asking about protein, calories, "
-                "expiry, meal suggestions, or health."
-            )
-
-st.sidebar.title("🥗 FreshKeep AI")
-st.sidebar.write("Nutrition • Health • Food Expiry")
-
-st.sidebar.warning(
-    "Nutrition values are estimates. "
-    "This application is not medical advice."
-)
+st.divider()
+st.caption("FreshKeep AI is an educational prototype. Image recognition and nutrition values can be wrong; verify food and portions. It is not medical advice.")
