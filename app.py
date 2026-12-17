@@ -149,7 +149,7 @@ description (string), estimation_note (string).
 
     try:
         response = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=[
                 prompt,
                 types.Part.from_bytes(data=image, mime_type="image/jpeg")
@@ -546,7 +546,7 @@ with tabs[5]:
                     answer = genai.Client(
                         api_key=get_key()
                     ).models.generate_content(
-                        model="gemini-2.5-flash",
+                        model="gemini-3.5-flash-lite",
                         contents=prompt
                     )
 
@@ -586,7 +586,7 @@ User question: """ + question
                 response = genai.Client(
                     api_key=get_key()
                 ).models.generate_content(
-                    model="gemini-2.5-flash",
+                    model="gemini-3.5-flash-lite",
                     contents=prompt
                 )
 
