@@ -602,82 +602,79 @@ User question: """ + question
             except Exception as e:
                 st.error(f"Chat error: {e}")
 
+        elif not get_key():
+            st.error("Gemini API key is not configured.")
+
+        else:
+            st.warning("Please type a question.")
+
+
 # GOALS
 with tabs[7]:
     st.subheader("Personal nutrition goals")
 
-goals = db.execute(
-    "SELECT calories, protein FROM goals LIMIT 1"
-).fetchone()
-    "SELECT calories, protein FROM goals LIMIT 1"
-).fetchone()
+    goals = db.execute(
+        "SELECT calories, protein FROM goals LIMIT 1"
+    ).fetchone()
 
-if goals is None:
-    db.execute(
-        "INSERT INTO goals (calories, protein) VALUES (?, ?)",
-        (2000, 60)
-    )
-    db.commit()
-    goals = (2000, 60)
-
-# GOAL INPUT FORM
-with st.form("goal_form"):
-    goal_cal = st.number_input(
-        "Daily calorie goal (kcal)",
-        min_value=500.0,
-        value=float(goals[0])
-    )
-
-    goal_pro = st.number_input(
-        "Daily protein goal (g)",
-        min_value=10.0,
-        value=float(goals[1])
-    )
-
-    if st.form_submit_button("Update goals"):
+    if goals is None:
         db.execute(
-            "UPDATE goals SET calories=?, protein=?",
-            (goal_cal, goal_pro)
+            "INSERT INTO goals (calories, protein) VALUES (?, ?)",
+            (2000, 60)
         )
         db.commit()
-        st.success("Goals updated.")
+        goals = (2000, 60)
 
-# TODAY'S PROGRESS
-today = db.execute(
-    """
-    SELECT COALESCE(SUM(calories), 0),
-           COALESCE(SUM(protein), 0)
-    FROM meals
-    WHERE day=?
-    """,
-    (date.today().isoformat(),)
-).fetchone()
+    # GOAL INPUT FORM
+    with st.form("goal_form"):
+        goal_cal = st.number_input(
+            "Daily calorie goal (kcal)",
+            min_value=500.0,
+            value=float(goals[0])
+        )
 
-st.metric(
-    "Calories progress",
-    f"{today[0]:.0f} / {goal_cal} kcal"
-)
+        goal_pro = st.number_input(
+            "Daily protein goal (g)",
+            min_value=10.0,
+            value=float(goals[1])
+        )
 
-st.progress(
-    min(1.0, today[0] / goal_cal) if goal_cal else 0
-)
+        if st.form_submit_button("Update goals"):
+            db.execute(
+                "UPDATE goals SET calories=?, protein=?",
+                (goal_cal, goal_pro)
+            )
+            db.commit()
+            st.success("Goals updated.")
 
-st.metric(
-    "Protein progress",
-    f"{today[1]:.1f} / {goal_pro} g"
-)
+    # TODAY'S PROGRESS
+    today = db.execute(
+        """
+        SELECT COALESCE(SUM(calories), 0),
+               COALESCE(SUM(protein), 0)
+        FROM meals
+        WHERE day=?
+        """,
+        (date.today().isoformat(),)
+    ).fetchone()
 
-st.progress(
-    min(1.0, today[1] / goal_pro) if goal_pro else 0
-)
+    st.metric(
+        "Calories progress",
+        f"{today[0]:.0f} / {goal_cal} kcal"
+    )
 
+    st.progress(
+        min(1.0, today[0] / goal_cal) if goal_cal else 0
+    )
 
     st.metric(
         "Protein progress",
         f"{today[1]:.1f} / {goal_pro} g"
     )
 
-    st.progress(min(1.0, today[1] / goal_pro) if goal_pro else 0)
+    st.progress(
+        min(1.0, today[1] / goal_pro) if goal_pro else 0
+    )
 
 
 st.divider()
