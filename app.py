@@ -220,7 +220,7 @@ if st.sidebar.button("Logout"):
     st.session_state.pop("user_id", None)
     st.session_state.pop("username", None)
     st.rerun()
-    def get_key():
+def get_key():
     try:
         return st.secrets["GEMINI_API_KEY"]
     except Exception:
@@ -477,7 +477,7 @@ with tabs[1]:
 
     else:
         st.info("No meals logged today yet.")
-        # HEALTH RECORDS
+# HEALTH RECORDS
 with tabs[2]:
     st.subheader("Daily Health Records")
 
@@ -668,7 +668,7 @@ with tabs[3]:
             st.rerun()
     else:
         st.info("Your food inventory is empty.")
-        # WEEKLY ANALYTICS
+# WEEKLY ANALYTICS
 with tabs[4]:
     st.subheader("Weekly Nutrition Analytics")
 
