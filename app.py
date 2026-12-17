@@ -3,7 +3,7 @@ import sqlite3
 import pandas as pd
 from datetime import date, datetime, timedelta
 from PIL import Image
-import io, json, os
+import io, json, os, hashlib, hmac
 from google import genai
 from google.genai import types
 
@@ -16,6 +16,15 @@ DB = "freshkeep.db"
 
 def conn():
     c = sqlite3.connect(DB, check_same_thread=False)
+
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
 
     # MEALS TABLE
     c.execute("""
@@ -42,6 +51,10 @@ def conn():
         if column not in meal_columns:
             c.execute(f"ALTER TABLE meals ADD COLUMN {column} {data_type}")
 
+    meals_columns = [row[1] for row in c.execute("PRAGMA table_info(meals)").fetchall()]
+    if "user_id" not in meals_columns:
+        c.execute("ALTER TABLE meals ADD COLUMN user_id INTEGER")
+
     # HEALTH TABLE
     c.execute("""
         CREATE TABLE IF NOT EXISTS health
@@ -65,6 +78,10 @@ def conn():
         if column not in health_columns:
             c.execute(f"ALTER TABLE health ADD COLUMN {column} {data_type}")
 
+    health_columns = [row[1] for row in c.execute("PRAGMA table_info(health)").fetchall()]
+    if "user_id" not in health_columns:
+        c.execute("ALTER TABLE health ADD COLUMN user_id INTEGER")
+
     # INVENTORY TABLE
     c.execute("""
         CREATE TABLE IF NOT EXISTS inventory
@@ -85,6 +102,10 @@ def conn():
         if column not in inventory_columns:
             c.execute(f"ALTER TABLE inventory ADD COLUMN {column} {data_type}")
 
+    inventory_columns = [row[1] for row in c.execute("PRAGMA table_info(inventory)").fetchall()]
+    if "user_id" not in inventory_columns:
+        c.execute("ALTER TABLE inventory ADD COLUMN user_id INTEGER")
+
     # GOALS TABLE
     c.execute("""
         CREATE TABLE IF NOT EXISTS goals
@@ -101,17 +122,104 @@ def conn():
 
     if "protein" not in goal_columns:
         c.execute("ALTER TABLE goals ADD COLUMN protein REAL DEFAULT 60")
-
-    count = c.execute("SELECT count(*) FROM goals").fetchone()[0]
-
-    if count == 0:
-        c.execute("INSERT INTO goals(calories, protein) VALUES(2000, 60)")
+    if "user_id" not in goal_columns:
+        c.execute("ALTER TABLE goals ADD COLUMN user_id INTEGER")
 
     c.commit()
     return c
 
 
 db = conn()
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 200_000).hex()
+    return f"{salt}${digest}"
+
+
+def verify_password(password, stored_hash):
+    try:
+        salt, expected = stored_hash.split("$", 1)
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 200_000).hex()
+        return hmac.compare_digest(actual, expected)
+    except Exception:
+        return False
+
+
+def authenticate_user():
+    if st.session_state.get("user_id"):
+        return
+
+    st.title("🔐 FreshKeep AI — Account")
+    signup_tab, login_tab = st.tabs(["Create account", "Login"])
+
+    with signup_tab:
+        with st.form("signup_form"):
+            new_username = st.text_input("Choose username", max_chars=32)
+            new_password = st.text_input("Choose password (min 8 characters)", type="password")
+            confirm_password = st.text_input("Confirm password", type="password")
+            signup = st.form_submit_button("Create account")
+
+        if signup:
+            username = new_username.strip()
+            if len(username) < 3 or not username.replace("_", "").isalnum():
+                st.error("Username must be 3–32 characters (letters, numbers, underscores).")
+            elif len(new_password) < 8:
+                st.error("Password must contain at least 8 characters.")
+            elif new_password != confirm_password:
+                st.error("Passwords do not match.")
+            else:
+                try:
+                    cur = db.execute(
+                        "INSERT INTO users(username, password_hash) VALUES (?, ?)",
+                        (username, hash_password(new_password))
+                    )
+                    new_id = cur.lastrowid
+                    # First account claims existing unassigned records from the old app.
+                    if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1:
+                        for table in ("meals", "health", "inventory", "goals"):
+                            db.execute(f"UPDATE {table} SET user_id=? WHERE user_id IS NULL", (new_id,))
+                    db.execute(
+                        "INSERT INTO goals(calories, protein, user_id) VALUES (2000, 60, ?)",
+                        (new_id,)
+                    )
+                    db.commit()
+                    st.session_state["user_id"] = new_id
+                    st.session_state["username"] = username
+                    st.success("Account created! Welcome to FreshKeep.")
+                    st.rerun()
+                except sqlite3.IntegrityError:
+                    st.error("That username already exists. Please choose another.")
+
+    with login_tab:
+        with st.form("login_form"):
+            username = st.text_input("Username", key="login_username")
+            password = st.text_input("Password", type="password", key="login_password")
+            login = st.form_submit_button("Login")
+
+        if login:
+            row = db.execute(
+                "SELECT id, username, password_hash FROM users WHERE username=?",
+                (username.strip(),)
+            ).fetchone()
+            if row and verify_password(password, row[2]):
+                st.session_state["user_id"] = row[0]
+                st.session_state["username"] = row[1]
+                st.rerun()
+            else:
+                st.error("Invalid username or password.")
+
+    st.stop()
+
+
+authenticate_user()
+USER_ID = int(st.session_state["user_id"])
+st.sidebar.success(f"Logged in as: {st.session_state.get('username', 'User')}")
+if st.sidebar.button("Logout"):
+    st.session_state.pop("user_id", None)
+    st.session_state.pop("username", None)
+    st.rerun()
 
 
 def get_key():
@@ -271,8 +379,8 @@ with tabs[0]:
             db.execute(
                 """
                 INSERT INTO meals
-                (day, food, portion, calories, protein, carbs, fat)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (day, food, portion, calories, protein, carbs, fat, user_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     date.today().isoformat(),
@@ -281,7 +389,8 @@ with tabs[0]:
                     float(result.get("calories_kcal", 0)),
                     float(result.get("protein_g", 0)),
                     float(result.get("carbs_g", 0)),
-                    float(result.get("fat_g", 0))
+                    float(result.get("fat_g", 0)),
+                    USER_ID
                 )
             )
 
@@ -307,8 +416,8 @@ with tabs[1]:
                 db.execute(
                     """
                     INSERT INTO meals
-                    (day, food, portion, calories, protein, carbs, fat)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (day, food, portion, calories, protein, carbs, fat, user_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         date.today().isoformat(),
@@ -317,7 +426,8 @@ with tabs[1]:
                         kcal,
                         protein,
                         carbs,
-                        fat
+                        fat,
+                        USER_ID
                     )
                 )
 
@@ -325,9 +435,9 @@ with tabs[1]:
                 st.success("Meal saved.")
 
     meals = pd.read_sql_query(
-        "SELECT * FROM meals WHERE day=? ORDER BY id DESC",
+        "SELECT * FROM meals WHERE day=? AND user_id=? ORDER BY id DESC",
         db,
-        params=(date.today().isoformat(),)
+        params=(date.today().isoformat(), USER_ID)
     )
 
     if not meals.empty:
@@ -358,8 +468,8 @@ with tabs[1]:
 
         if st.button("Delete today's meal entries"):
             db.execute(
-                "DELETE FROM meals WHERE day=?",
-                (date.today().isoformat(),)
+                "DELETE FROM meals WHERE day=? AND user_id=?",
+                (date.today().isoformat(), USER_ID)
             )
 
             db.commit()
@@ -387,15 +497,16 @@ with tabs[2]:
         if st.form_submit_button("Save health record"):
             db.execute(
                 """
-                INSERT INTO health(day, weight, water, activity, notes)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO health(day, weight, water, activity, notes, user_id)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     date.today().isoformat(),
                     weight,
                     water,
                     activity,
-                    notes
+                    notes,
+                    USER_ID
                 )
             )
 
@@ -406,10 +517,12 @@ with tabs[2]:
         """
         SELECT day, weight, water, activity, notes
         FROM health
+        WHERE user_id=?
         ORDER BY day DESC
         LIMIT 30
         """,
-        db
+        db,
+        params=(USER_ID,)
     )
 
     st.dataframe(h, use_container_width=True)
@@ -431,16 +544,17 @@ with tabs[3]:
         if st.form_submit_button("Add inventory item"):
             if item.strip():
                 db.execute(
-                    "INSERT INTO inventory(food, quantity, expiry) VALUES (?, ?, ?)",
-                    (item, quantity, expiry.isoformat())
+                    "INSERT INTO inventory(food, quantity, expiry, user_id) VALUES (?, ?, ?, ?)",
+                    (item, quantity, expiry.isoformat(), USER_ID)
                 )
 
                 db.commit()
                 st.success("Inventory item added.")
 
     inv = pd.read_sql_query(
-        "SELECT * FROM inventory ORDER BY expiry",
-        db
+        "SELECT * FROM inventory WHERE user_id=? ORDER BY expiry",
+        db,
+        params=(USER_ID,)
     )
 
     if not inv.empty:
@@ -476,8 +590,8 @@ with tabs[3]:
 
         if st.button("Remove selected inventory item"):
             db.execute(
-                "DELETE FROM inventory WHERE id=?",
-                (int(item_to_delete),)
+                "DELETE FROM inventory WHERE id=? AND user_id=?",
+                (int(item_to_delete), USER_ID)
             )
 
             db.commit()
@@ -499,12 +613,12 @@ with tabs[4]:
                SUM(calories) calories,
                SUM(protein) protein
         FROM meals
-        WHERE day >= ?
+        WHERE day >= ? AND user_id=?
         GROUP BY day
         ORDER BY day
         """,
         db,
-        params=(start,)
+        params=(start, USER_ID)
     )
 
     if not weekly.empty:
@@ -520,7 +634,7 @@ with tabs[4]:
 with tabs[5]:
     st.subheader("Meal ideas from your inventory")
 
-    inventory_names = db.execute("SELECT food FROM inventory").fetchall()
+    inventory_names = db.execute("SELECT food FROM inventory WHERE user_id=?", (USER_ID,)).fetchall()
     items = [r[0] for r in inventory_names]
 
     st.write(
@@ -615,13 +729,13 @@ with tabs[7]:
     st.subheader("Personal nutrition goals")
 
     goals = db.execute(
-        "SELECT calories, protein FROM goals LIMIT 1"
-    ).fetchone()
+        "SELECT calories, protein FROM goals WHERE user_id=? ORDER BY id DESC LIMIT 1"
+    , (USER_ID,)).fetchone()
 
     if goals is None:
         db.execute(
-            "INSERT INTO goals (calories, protein) VALUES (?, ?)",
-            (2000, 60)
+            "INSERT INTO goals (calories, protein, user_id) VALUES (?, ?, ?)",
+            (2000, 60, USER_ID)
         )
         db.commit()
         goals = (2000, 60)
@@ -642,8 +756,8 @@ with tabs[7]:
 
         if st.form_submit_button("Update goals"):
             db.execute(
-                "UPDATE goals SET calories=?, protein=?",
-                (goal_cal, goal_pro)
+                "UPDATE goals SET calories=?, protein=? WHERE user_id=?",
+                (goal_cal, goal_pro, USER_ID)
             )
             db.commit()
             st.success("Goals updated.")
@@ -654,9 +768,9 @@ with tabs[7]:
         SELECT COALESCE(SUM(calories), 0),
                COALESCE(SUM(protein), 0)
         FROM meals
-        WHERE day=?
+        WHERE day=? AND user_id=?
         """,
-        (date.today().isoformat(),)
+        (date.today().isoformat(), USER_ID)
     ).fetchone()
 
     st.metric(
@@ -685,3 +799,6 @@ st.caption(
     "nutrition values can be wrong; verify food and portions. "
     "It is not medical advice."
 )
+
+
+
