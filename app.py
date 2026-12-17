@@ -515,17 +515,64 @@ with tabs[2]:
 
     h = pd.read_sql_query(
         """
-        SELECT day, weight, water, activity, notes
+        SELECT id, day, weight, water, activity, notes
         FROM health
         WHERE user_id=?
-        ORDER BY day DESC
+        ORDER BY day DESC, id DESC
         LIMIT 30
         """,
         db,
         params=(USER_ID,)
     )
 
-    st.dataframe(h, use_container_width=True)
+    if not h.empty:
+        st.dataframe(h.drop(columns=["id"]), use_container_width=True)
+
+        health_record_ids = h["id"].tolist()
+        health_labels = {
+            int(row["id"]): (
+                f"{row['day']} | Weight: {row['weight']} kg | "
+                f"Water: {row['water']} L | Activity: {row['activity']}"
+            )
+            for _, row in h.iterrows()
+        }
+
+        record_to_delete = st.selectbox(
+            "Choose a health record to delete",
+            health_record_ids,
+            format_func=lambda record_id: health_labels[int(record_id)],
+            key="health_record_to_delete"
+        )
+
+        if st.button("🗑️ Delete selected health record", key="delete_health_record"):
+            db.execute(
+                "DELETE FROM health WHERE id=? AND user_id=?",
+                (int(record_to_delete), USER_ID)
+            )
+            db.commit()
+            st.success("Selected health record deleted.")
+            st.rerun()
+
+        st.warning(
+            "If these records were mistakenly assigned to your account from the old app, "
+            "you can clear all health records associated with your account. This cannot be undone."
+        )
+        confirm_clear_health = st.checkbox(
+            "I understand: permanently delete all health records for my account",
+            key="confirm_clear_health"
+        )
+        if st.button(
+            "🧹 Clear all my health records",
+            disabled=not confirm_clear_health,
+            key="clear_my_health_records"
+        ):
+            db.execute("DELETE FROM health WHERE user_id=?", (USER_ID,))
+            db.commit()
+            st.success("All health records for your account were deleted.")
+            st.rerun()
+    else:
+        st.info("No health records for your account yet.")
+
 
 
 # FOOD INVENTORY
@@ -799,6 +846,8 @@ st.caption(
     "nutrition values can be wrong; verify food and portions. "
     "It is not medical advice."
 )
+
+
 
 
 
