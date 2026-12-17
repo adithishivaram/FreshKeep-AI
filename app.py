@@ -546,7 +546,24 @@ with tabs[5]:
             if key:
                 try:
                     with st.spinner("Generating meal suggestions..."):
-                        client = genai.Client(api_key=key)
+                        try:
+    key = get_key()
+
+    if not key:
+        st.error("Gemini API key is missing.")
+    else:
+        with st.spinner("FreshKeep AI is thinking..."):
+            client = genai.Client(api_key=key)
+
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=user_message
+            )
+
+            st.write(response.text)
+
+except Exception as e:
+    st.error(f"Chat error: {e}")
 
                         answer = client.models.generate_content(
                             model="gemini-3.5-flash-lite",
