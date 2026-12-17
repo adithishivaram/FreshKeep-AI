@@ -546,7 +546,7 @@ with tabs[5]:
             if key:
                 try:
                     with st.spinner("Generating meal suggestions..."):
-                        try:
+try:
     key = get_key()
 
     if not key:
