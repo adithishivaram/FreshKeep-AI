@@ -606,9 +606,18 @@ User question: """ + question
 with tabs[7]:
     st.subheader("Personal nutrition goals")
 
-    goals = db.execute(
-        "SELECT calories, protein FROM goals ORDER BY id DESC LIMIT 1"
-    ).fetchone()
+goals = db.execute(
+    "SELECT calories, protein FROM goals LIMIT 1"
+).fetchone()
+
+if goals is None:
+    db.execute(
+        "INSERT INTO goals (calories, protein) VALUES (?, ?)",
+        (2000, 60)
+    )
+    db.commit()
+
+    goals = (2000, 60)
 
     with st.form("goal_form"):
         goal_cal = st.number_input(
